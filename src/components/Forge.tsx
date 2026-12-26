@@ -1,4 +1,7 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { api } from "../api/tauri";
+import { toPairs } from "../lib/geometry";
+import { useApp } from "../state/app";
 import { useForge } from "../state/forge";
 import { replayRune, type Replay } from "../wand/replay";
 import { Wand, fitCanvas, type Pt } from "../wand/wand";
@@ -9,6 +12,29 @@ export function Forge({ canvasRef }: { canvasRef: RefObject<HTMLCanvasElement | 
   const command = useForge((s) => s.command);
   const wandRef = useRef<Wand | null>(null);
   const replayRef = useRef<Replay | null>(null);
+
+  const book = useApp((s) => s.book);
+  const [sample, setSample] = useState<Pt[] | null>(null);
+  const [preview, setPreview] = useState("");
+
+  useEffect(() => {
+    if (!sample || sample.length < 4) {
+      setPreview("");
+      return;
+    }
+    let current = true;
+    api.testRecognize(toPairs(sample)).then(
+      (r) => {
+        if (current) setPreview(r.matched ? `Would match “${r.name}”` : "No match");
+      },
+      () => {
+        if (current) setPreview("Preview unavailable");
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [sample, book]);
 
   // Mount: create the wand, wire pointer handlers, run the frame loop.
   useEffect(() => {
@@ -23,6 +49,17 @@ export function Forge({ canvasRef }: { canvasRef: RefObject<HTMLCanvasElement | 
 
     let drawing = false;
     let stroke: Pt[] = [];
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancelSample = () => {
+      clearTimeout(timer);
+      timer = undefined;
+    };
+    const unsubscribe = useForge.subscribe((state, prev) => {
+      if (state.command === prev.command) return;
+      drawing = false;
+      cancelSample();
+      setSample(null);
+    });
     const { setPoints, setMsg } = useForge.getState();
 
     const local = (e: PointerEvent): Pt => {
@@ -45,7 +82,9 @@ export function Forge({ canvasRef }: { canvasRef: RefObject<HTMLCanvasElement | 
       drawing = true;
       const p = local(e);
       stroke = [p];
-      setPoints(stroke);
+      cancelSample();
+      setSample(null);
+      setPoints([...stroke]);
       setMsg("");
       wand.start(p);
     };
@@ -53,12 +92,22 @@ export function Forge({ canvasRef }: { canvasRef: RefObject<HTMLCanvasElement | 
       if (replayRef.current) return; // the wand is busy replaying a rune
       const p = local(e);
       wand.moveTo(p);
-      if (drawing) stroke.push(p);
+      if (!drawing) return;
+      stroke.push(p);
+      // Sample even during a continuous swish, without sending every pointer event over IPC.
+      if (timer === undefined && stroke.length >= 4) {
+        timer = setTimeout(() => {
+          timer = undefined;
+          setSample([...stroke]);
+        }, 100);
+      }
     };
     const onUp = () => {
       if (!drawing) return;
       drawing = false;
       wand.end(null);
+      cancelSample();
+      setSample(stroke);
       setPoints([...stroke]);
     };
     const noMenu = (e: Event) => e.preventDefault();
@@ -84,6 +133,8 @@ export function Forge({ canvasRef }: { canvasRef: RefObject<HTMLCanvasElement | 
     raf = requestAnimationFrame(loop);
 
     return () => {
+      unsubscribe();
+      cancelSample();
       cancelAnimationFrame(raf);
       stopReplay();
       wandRef.current = null;
@@ -115,9 +166,14 @@ export function Forge({ canvasRef }: { canvasRef: RefObject<HTMLCanvasElement | 
   }, [command.seq]);
 
   return (
-    <div className="forge-wrap">
-      <canvas id="forge" ref={canvasRef} />
-      <div className={"forge-hint" + (hintHidden ? " hidden" : "")}>Draw a rune here</div>
-    </div>
+    <>
+      <div className="forge-wrap">
+        <canvas id="forge" ref={canvasRef} />
+        <div className={"forge-hint" + (hintHidden ? " hidden" : "")}>Draw a rune here</div>
+      </div>
+      <div className="forge-preview" role="status" title={preview}>
+        {preview}
+      </div>
+    </>
   );
 }

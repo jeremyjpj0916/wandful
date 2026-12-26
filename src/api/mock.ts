@@ -118,17 +118,20 @@ export async function mockInvoke(cmd: string, args: any = {}): Promise<any> {
     case "delete_spell":
       book.spells = book.spells.filter((s) => s.id !== args.id);
       return book;
-    case "test_recognize":
+    case "test_recognize": {
+      const score = 0.91;
+      const matched = score >= book.threshold;
       return {
-        matched: true,
-        id: "1",
+        matched,
+        id: matched ? "1" : null,
         name: "Circle of Undo",
         shortcut: `${P}+Z`,
         action: "shortcut",
         app_name: null,
         system: null,
-        score: 0.91,
+        score,
       };
+    }
     case "cast":
       // a near miss, so the overlay's "Make it a spell" path can be tried in the browser
       return {

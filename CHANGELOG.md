@@ -7,6 +7,10 @@ may change the spellbook format — the changelog says so when they do.
 
 ## [Unreleased]
 
+### Added
+- The spellbook shows which spell a rune would match at the current
+  strictness as you draw it.
+
 ### Fixed
 - Homebrew cask: `brew zap` removes the login item too. Nothing wrote one
   when the zap list was drawn up; 0.1.0 can.
